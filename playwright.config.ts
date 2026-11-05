@@ -71,6 +71,23 @@ export default defineConfig({
       use: { storageState: path.join(__dirname, '.auth/SuperAdmin.json') },
     },
 
+    // 👇 One-off ticket verifications (Staging). NOT part of the regression run and not run in CI:
+    // they read a ticket's footprint, walk whole record books (many minutes each) or write throw-away
+    // fixtures, so keeping them out is what holds the regression jobs under an hour. Run on demand,
+    // e.g. `npx playwright test --project=SAJhen-Tickets tests/Tickets/SuperAdmin/sa_pin_redraw_4441.spec.ts`.
+    {
+      name: 'SAJhen-Tickets',
+      dependencies: ['setup'],
+      testMatch: /tests\/Tickets\/SuperAdmin\/.*\.spec\.ts$/,
+      use: { storageState: path.join(__dirname, '.auth/SuperAdmin.json') },
+    },
+    {
+      name: 'SandraZeibig-Tickets',
+      dependencies: ['setup'],
+      testMatch: /tests\/Tickets\/Therapist\/.*\.spec\.ts$/,
+      use: { storageState: path.join(__dirname, '.auth/SandraZeibig.json') },
+    },
+
     // 👇 Production setup
     {
       name: 'setup-prod',

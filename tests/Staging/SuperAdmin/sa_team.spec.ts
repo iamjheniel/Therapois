@@ -2,38 +2,18 @@ import { test, expect, Page } from '../../fixtures/session';
 import { AppPage } from '../../../Pages/base/app.page';
 
 /**
- * Opens the edit panel for a specific user's row.
+ * Opens the edit form for a specific user's row.
  *
- * Two traps here, both verified live:
- *  - Do NOT climb the DOM to find "the row". `xpath=ancestor::*[.//*[self::img]][1]` resolves all the
- *    way up to the TABLE (its header carries a sort glyph), so `.getByRole('img').last()` then clicks
- *    the LAST row's control and silently edits the wrong user — caught by a PATCH to the wrong
- *    /users/<id> while the assertion still passed against #root.
- *  - The Aktion control is a `div[tabindex="0"]` wrapping an <svg>; it is NOT an img/role=img, and it
- *    sits far enough right (x ~1600) to be off-screen at the default viewport.
- * So: match by geometry (right-most row-aligned control) and click via the DOM.
+ * The redesigned Team list (2026-10) is a `v2-row` table whose rows each end in an
+ * "Aktionen für <Name>" button opening a menu with "Bearbeiten". The row is found by its e-mail,
+ * so the right user is edited even when several share a name.
  */
 async function openRowEditByEmail(page: Page, email: string) {
-  const cell = page.getByText(email, { exact: true }).first();
-  await expect(cell).toBeVisible({ timeout: 15_000 });
-  const clicked = await page.evaluate((wanted) => {
-    const leaf = Array.from(document.querySelectorAll('div')).find(
-      (e) => e.children.length === 0 && (e.textContent || '').trim() === wanted,
-    );
-    if (!leaf) return false;
-    const box = leaf.getBoundingClientRect();
-    const y = box.top + box.height / 2;
-    const controls = Array.from(document.querySelectorAll('div[tabindex="0"]'))
-      .filter((el) => el.querySelector('svg'))
-      .map((el) => ({ el, r: el.getBoundingClientRect() }))
-      .filter(({ r }) => r.width > 0 && Math.abs(r.top + r.height / 2 - y) < 20)
-      .sort((a, b) => a.r.left - b.r.left);
-    if (!controls.length) return false;
-    (controls[controls.length - 1].el as HTMLElement).click();
-    return true;
-  }, email);
-  if (!clicked) throw new Error(`openRowEditByEmail: no action control aligned with row "${email}"`);
-  await page.waitForTimeout(2500);
+  const row = page.getByTestId('v2-row').filter({ hasText: email }).first();
+  await expect(row).toBeVisible({ timeout: 15_000 });
+  await row.getByRole('button', { name: /^Aktionen für / }).click({ timeout: 10_000 });
+  await page.getByRole('menuitem', { name: 'Bearbeiten' }).filter({ visible: true }).first().click({ timeout: 10_000 });
+  await expect(page.getByTestId('user-form')).toBeVisible({ timeout: 20_000 });
 }
 
 /** Reads one user's status out of the flattened table text (row-scoped locators are unreliable). */
@@ -58,34 +38,37 @@ test.describe('Super Admin Team', () => {
     const uniqueEmail = `automation_${timestamp}@gmail.com`;
 
     await app.navTo(/Team/);
-    await page.getByText('Nutzer hinzufügen').click();
+    // The redesigned add form (2026-10): `role-select` opens a list of roles, the person fields are
+    // labelled inputs, the passwords carry `user-password` / `user-password-confirm`, and the submit
+    // is `user-form-submit`. The password must pass the strength rule (#3857), so no "12345678".
+    await page.getByRole('button', { name: 'Nutzer hinzufügen', exact: true }).click();
+    await expect(page.getByTestId('user-form')).toBeVisible({ timeout: 20_000 });
 
-    // Select role
-    await page.locator('div').filter({ hasText: /^Rolle auswählen$/ }).first().click();
-    await page.getByTestId('Therapist').click();
+    await page.getByTestId('role-select').click();
+    await page.getByText(/^(Therapeut|Therapist)$/).filter({ visible: true }).last().click({ timeout: 10_000 });
+    // Mark the account as a test account so it stays off the boards and KPIs.
+    const testAccount = page.getByRole('switch', { name: 'Testkonto' });
+    if ((await testAccount.getAttribute('aria-checked')) !== 'true') await testAccount.click();
 
-    // Employee ID
-    await page.getByRole('textbox', { name: 'e.g. EMP12345' }).fill(uniqueEmpId);
+    const empId = page.getByRole('textbox', { name: /Mitarbeiter-?Nr/ });
+    if (await empId.isVisible().catch(() => false)) await empId.fill(uniqueEmpId);
+    await page.getByRole('textbox', { name: 'Vorname', exact: true }).fill('Automation');
+    await page.getByRole('textbox', { name: 'Nachname', exact: true }).fill('Test');
+    await page.getByRole('textbox', { name: 'E-Mail', exact: true }).fill(uniqueEmail);
+    const password = `Qa-${timestamp}-Auto!`;
+    await page.getByTestId('user-password').fill(password);
+    await page.getByTestId('user-password-confirm').fill(password);
 
-    // Name fields
-    await page.getByRole('textbox', { name: 'e.g. James' }).fill('Automation');
-    await page.getByRole('textbox', { name: 'e.g. Bond' }).fill('Test');
+    const created = page.waitForResponse((r) => r.request().method() === 'POST' && /\/users$/.test(new URL(r.url()).pathname));
+    await page.getByTestId('user-form-submit').click();
+    expect((await created).status(), 'POST /users').toBe(201);
 
-    // Email (unique)
-    await page.getByRole('textbox', { name: 'e.g. user@example.com' }).fill(uniqueEmail);
-
-    // Password
-    await page.getByRole('textbox', { name: 'Passwort eingeben' }).fill('12345678');
-    await page.getByRole('textbox', { name: 'Passwort erneut eingeben' }).fill('12345678');
-
-    // Submit
-    await page.getByRole('button', { name: 'Hinzufügen' }).click();
-
-    // This build renders no success snackbar, so assert the real post-condition: the new user
-    // is findable in the Team list.
-    await page.getByRole('textbox', { name: 'Benutzer suchen' }).fill(uniqueEmail);
-    await page.getByRole('textbox', { name: 'Benutzer suchen' }).press('Enter');
-    await expect(page.getByText(uniqueEmail, { exact: false }).first()).toBeVisible({ timeout: 20_000 });
+    // The real post-condition: the new user is findable in the Team list.
+    const search = page.getByRole('textbox', { name: 'Benutzer suchen' });
+    await search.waitFor({ timeout: 30_000 });
+    await search.fill(uniqueEmail);
+    await search.press('Enter');
+    await expect(page.getByText(uniqueEmail, { exact: false }).filter({ visible: true }).first()).toBeVisible({ timeout: 20_000 });
   });
 
   test('Super Admin Edit User', { tag: ['@SuperAdmin', '@edituser'] }, async ({ page }) => {
@@ -97,17 +80,17 @@ test.describe('Super Admin Team', () => {
   // Open the first matching user's edit panel via its row action icon (the rightmost img
   // in the row). Mirrors the reliable approach used by the inactivate test instead of the
   // previous brittle bounding-box/svg heuristic.
-  const emailCells = page.getByText(/automation_\d+@gmail\.com/);
+  const emailCells = page.getByText(/^automation_\d+@gmail\.com$/).filter({ visible: true });
   await expect(emailCells.first()).toBeVisible({ timeout: 15000 });
   const editEmail = ((await emailCells.first().textContent()) || '').trim();
   await openRowEditByEmail(page, editEmail);
  // generate a unique last name so save button gets enabled
   const updatedLastName = `Updated_${Date.now()}`;
-  const lastNameField = page.getByRole('textbox', { name: 'e.g. Bond' });
+  const lastNameField = page.getByTestId('user-form').getByRole('textbox', { name: 'Nachname', exact: true });
   await expect(lastNameField).toBeVisible({ timeout: 15000 });
   await lastNameField.fill(updatedLastName);
-  // Now the button becomes enabled
-  await page.getByRole('button', { name: 'Aktualisieren' }).click();
+  // Now the submit becomes enabled
+  await page.getByTestId('user-form-submit').click();
   // No success snackbar in this build — the refreshed list row is the observable outcome.
   await expect(page.locator('#root')).toContainText(updatedLastName, { timeout: 20_000 });
 });

@@ -11,8 +11,10 @@ import { API_BASE, Credentials, STAGING_CREDENTIALS } from '../util/api-token';
  *
  * | | Endpoint | Answers |
  * |---|---|---|
- * | #3806 | `GET /patients/insurance-number-check?number=` | `{matchType: 'bsnr' \| 'lanr' \| null}` |
- * | #3807 | `GET /patients/duplicate-check?firstName=&lastName=&lenient=1&birthDate=` | members carrying `matchType` |
+ * | #3806 | `POST /patients/insurance-number-check` `{number}` | `{matchType: 'bsnr' \| 'lanr' \| null}` |
+ * | #3807 | `POST /patients/duplicate-check` `{firstName, lastName, lenient, birthDate}` | members carrying `matchType` |
+ *
+ * (Both were GETs with the patient data in the query string until RC 3.16 #3826 moved it into the body.)
  *
  * So every row of #3807's AC3 table and #3806's BSNR/LANR rows is driven exactly, the
  * way #3576 drove a validation table through the create form's own endpoint.
@@ -158,21 +160,52 @@ export class PatientFormWarningsPage {
     return body.member ?? body['hydra:member'] ?? (Array.isArray(body) ? body : []);
   }
 
-  /** #3806's server half. */
+  /**
+   * One POST, with the same retries as {@link get}. Since RC 3.16 #3826 both lookups take the patient
+   * data in the BODY — the old GET routes answer 404 — so nothing of it reaches an access log.
+   */
+  async post(path: string, data: unknown): Promise<{ status: number; body: any }> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await this.request.post(`${API_BASE}${path}`, {
+          headers: { Authorization: `Bearer ${this.token}`, Accept: 'application/ld+json', 'Content-Type': 'application/json' },
+          data,
+          timeout: 90_000,
+        });
+        if (res.status() >= 500) {
+          lastError = new Error(`POST ${path} -> ${res.status()}`);
+        } else {
+          const text = await res.text();
+          try {
+            return { status: res.status(), body: JSON.parse(text) };
+          } catch {
+            return { status: res.status(), body: text.slice(0, 300) };
+          }
+        }
+      } catch (error) {
+        lastError = error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2_000 * (attempt + 1)));
+    }
+    throw new Error(`POST ${path} failed after 3 attempts: ${String(lastError)}`);
+  }
+
+  /** #3806's server half (a POST since #3826). */
   async insuranceNumberCheck(number: string): Promise<InsuranceMatch> {
-    const res = await this.get(`/patients/insurance-number-check?number=${encodeURIComponent(number)}`);
+    const res = await this.post('/patients/insurance-number-check', { number });
     expect(res.status, `insurance-number-check(${JSON.stringify(number)})`).toBe(200);
     return res.body.matchType ?? null;
   }
 
-  /** #3807's check, exactly as the form issues it. */
+  /**
+   * #3807's check, exactly as the form issues it (a POST since #3826). `lenient` is a JSON boolean:
+   * the string `'1'` the old query carried is refused with 400 "The input data is misformatted."
+   */
   async duplicateCheck(firstName: string, lastName: string, birthDate = BIRTH_DATE): Promise<
     { patientId: number; matchType: string; firstName: string; lastName: string }[]
   > {
-    const res = await this.get(
-      `/patients/duplicate-check?firstName=${encodeURIComponent(firstName)}` +
-        `&lastName=${encodeURIComponent(lastName)}&lenient=1&birthDate=${encodeURIComponent(birthDate)}`,
-    );
+    const res = await this.post('/patients/duplicate-check', { firstName, lastName, lenient: true, birthDate });
     expect(res.status, `duplicate-check(${firstName} ${lastName})`).toBe(200);
     return PatientFormWarningsPage.members(res.body);
   }

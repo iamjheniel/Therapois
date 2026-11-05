@@ -46,9 +46,20 @@ test.describe('Admin Reports', () => {
     'Reports PDF export',
     { tag: ['@Admin', '@Reports', '@ReportsExport'] },
     async ({ page }) => {
-      // Therapieform must be selected before export
+      // The report (and so its export) now needs an ECH as well as a Therapieform: without both the
+      // page reads "Bitte wählen Sie ein ECH und Fachbereich aus …" and "PDF exportieren" does nothing.
+      await page.getByText('ECH', { exact: true }).first().click();
+      const echSearch = page.getByRole('dialog').getByTestId('text-input-outlined');
+      // A care home the QA fixtures use (a report is read-only).
+      await echSearch.fill('Haus am Zernsee');
+      await page.getByRole('dialog').getByText('Haus am Zernsee Werder', { exact: true }).first().click({ timeout: 20_000 });
+      // "PDF exportieren" does nothing until the report data has arrived — the table frame paints
+      // before it — so wait for the report's own request.
+      const reportData = page.waitForResponse((r) => /\/prescriptions\/reports-data\b/.test(r.url()), { timeout: 60_000 });
       await page.getByText('Therapieform').click();
       await page.getByText('Physiotherapie').click();
+      expect((await reportData).status(), 'GET /prescriptions/reports-data').toBe(200);
+      await expect(page.getByText(/Bitte wählen Sie ein ECH/)).toBeHidden({ timeout: 30_000 });
 
       const [download] = await Promise.all([
         page.waitForEvent('download'),

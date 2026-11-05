@@ -346,21 +346,25 @@ export class TherapistBoardV2Page extends AppPage {
   async openColumnPicker() {
     if (!(await this.isColumnPickerOpen())) {
       await this.page.getByRole('button', { name: 'Spalten', exact: true }).click();
-      await this.page
-        .getByRole('button', { name: 'Alle auswählen', exact: true })
+      await this.panel()
+        .locator('[role="checkbox"]')
+        .first()
         .waitFor({ state: 'visible', timeout: 15_000 });
     }
     // The panel chrome ("Alle auswählen", the n/m summary) mounts a beat before its rows do, and
     // `evaluateAll` does NOT auto-wait — reading straight after the sentinel returns an empty list.
     await this.panel()
-      .locator('[role="checkbox"][aria-label]')
+      .locator('[role="checkbox"]')
       .first()
       .waitFor({ state: 'attached', timeout: 15_000 });
   }
 
   private async isColumnPickerOpen(): Promise<boolean> {
+    // "Alle auswählen" became a `menuitem` in the 2026-10 build; either role means the picker is open.
     return await this.page
       .getByRole('button', { name: 'Alle auswählen', exact: true })
+      .or(this.page.getByRole('menuitem', { name: 'Alle auswählen', exact: true }))
+      .first()
       .isVisible()
       .catch(() => false);
   }
@@ -396,8 +400,12 @@ export class TherapistBoardV2Page extends AppPage {
       .locator('[role="checkbox"]')
       .evaluateAll((els) =>
         els.map((e) => ({
-          label: e.getAttribute('aria-label') || '',
-          checked: (e.textContent || '').includes('✓'),
+          // Since the 2026-10 build the checkbox carries no `aria-label` and holds its label as text.
+          label: e.getAttribute('aria-label') || (e.textContent || '').replace(/[\u{E000}-\u{F8FF}\u{F0000}-\u{FFFFD}✓]/gu, '').trim(),
+          // `aria-checked` since the 2026-10 build; the older one shows only a "✓" glyph.
+          checked: e.hasAttribute('aria-checked')
+            ? e.getAttribute('aria-checked') === 'true'
+            : (e.textContent || '').includes('✓'),
         })),
       );
   }
@@ -409,14 +417,18 @@ export class TherapistBoardV2Page extends AppPage {
     return txt.split('\n').map((l) => l.trim()).find((l) => /^\d+\/\d+$/.test(l)) ?? null;
   }
 
-  /** Toggles a column from within the (already open) picker, by its checkbox `aria-label`. */
+  /** The picker checkbox for a column: by `aria-label` (older build) or by its own label text. */
+  columnCheckbox(label: string): Locator {
+    return this.panel()
+      .locator(`[role="checkbox"][aria-label="${label}"]`)
+      .or(this.panel().locator('[role="checkbox"]').filter({ has: this.page.getByText(label, { exact: true }) }))
+      .first();
+  }
+
+  /** Toggles a column from within the (already open) picker. */
   async toggleColumn(label: string) {
     await this.openColumnPicker();
-    await this.panel()
-      .locator('[role="menuitem"]')
-      .filter({ has: this.page.locator(`[role="checkbox"][aria-label="${label}"]`) })
-      .first()
-      .click();
+    await this.columnCheckbox(label).click();
     // Toggling a column repaints from data already held, so this normally costs a paint, not a
     // refetch — `settle` returns as soon as it sees that rather than sitting out the old 2 s.
     await this.settle(async () => {}, 2000);

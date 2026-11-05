@@ -63,7 +63,7 @@ export class AppPage {
   private navMatcher(label: string | RegExp): RegExp {
     const src =
       typeof label === 'string' ? label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : label.source;
-    return new RegExp(`^[\\s\\uE000-\\uF8FF]*${src}[\\s▾]*$`);
+    return new RegExp(`^[\\s\\uE000-\\uF8FF]*${src}[\\s▾\\uE000-\\uF8FF]*$`);
   }
 
   /**
@@ -116,7 +116,7 @@ export class AppPage {
     // then all run before any nav exists — reported as "no sidebar entry matched".
     await this.page
       .locator('div[tabindex="0"], button, [role="button"]')
-      .filter({ hasText: /^[\s-]*(Admin Board|T Board|Dashboard|Upload Dashboard)[\s▾]*$/ })
+      .filter({ hasText: /^[\s-]*(Admin Board|T Board|Dashboard|Upload Dashboard)[\s▾\uE000-\uF8FF]*$/ })
       .filter({ visible: true })
       .first()
       .waitFor({ state: 'visible', timeout: 45_000 })

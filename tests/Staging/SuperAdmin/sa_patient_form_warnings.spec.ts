@@ -21,7 +21,8 @@ import {
  * **WHY TWO TICKETS ABOUT CREATING PATIENTS NEED NO PATIENT:** both checks are READS the
  * form issues while someone types, so each AC table is driven directly against the
  * endpoint the screen itself calls (#3576's technique) —
- * `GET /patients/insurance-number-check` and `GET /patients/duplicate-check`.
+ * `POST /patients/insurance-number-check` and `POST /patients/duplicate-check` (GETs with the
+ * patient data in the query string until RC 3.16 #3826 moved it into the body).
  *
  * **AND #3806's CLIENT HALF IS PORTED FROM THE DEPLOYED BUNDLE, not from the AC.** The
  * rule survives minification verbatim, so the truth table runs against the shipped
@@ -51,9 +52,9 @@ test.describe('#3806 + #3807 patient-form warnings', () => {
     async () => {
       // The API half: a brand-new route answering at all, against a 404 control — which
       // is what separates "deployed" from "the path happens to 200 for another reason".
-      expect((await api.get(`/patients/insurance-number-check?number=${NUMBERS.mainBsnr}`)).status).toBe(200);
-      expect((await api.get('/patients/duplicate-check?firstName=Anna&lastName=Testmüller&lenient=1')).status).toBe(200);
-      expect((await api.get('/patients/zzz-not-a-route?number=1')).status, 'the 404 control').toBe(404);
+      expect((await api.post('/patients/insurance-number-check', { number: NUMBERS.mainBsnr })).status).toBe(200);
+      expect((await api.post('/patients/duplicate-check', { firstName: 'Anna', lastName: 'Testmüller', lenient: true })).status).toBe(200);
+      expect((await api.post('/patients/zzz-not-a-route', {})).status, 'the control: an unknown route').not.toBe(200);
 
       // The frontend half, which `/status` cannot answer for at all (#3705). Counted in
       // BOTH escape forms, because the bundle stores non-ASCII as \xNN / \uXXXX and a

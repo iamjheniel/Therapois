@@ -38,23 +38,53 @@ export class ArztManagementPage {
       .click({ timeout: 20_000 });
   }
 
+  /**
+   * The redesigned add/edit form (staging, 2026-10) addresses every field by testid
+   * (`doctor-field-<name>`). Anrede and Titel are no longer text boxes but buttons opening a
+   * `[role="dialog"]` of `[role="radio"]` options ("Herrn" / "Frau" — "Herr" is accepted and mapped).
+   * The older build (placeholder text boxes "z.B. Herr, Frau" …) is still handled.
+   */
   async fillArztForm(data: ArztData) {
+    const lanr = this.page.getByTestId('doctor-field-doctorId');
+    if (await lanr.waitFor({ state: 'visible', timeout: 20_000 }).then(() => true, () => false)) {
+      await lanr.fill(data.doctorId);
+      await this.pickOption('doctor-field-salutation', data.salutation === 'Herr' ? 'Herrn' : data.salutation);
+      await this.pickOption('doctor-field-title', data.title);
+      await this.page.getByTestId('doctor-field-firstName').fill(data.firstName);
+      await this.page.getByTestId('doctor-field-lastName').fill(data.lastName);
+      return;
+    }
     await this.page.getByRole('textbox', { name: 'z.B. Herr, Frau' }).fill(data.salutation);
     await this.page.keyboard.press('Tab');
-
     await this.page.getByRole('textbox', { name: 'z.B. Dr., Prof.' }).fill(data.title);
     await this.page.keyboard.press('Tab');
-
     await this.page.getByRole('textbox', { name: 'Geben Sie den Vornamen ein' }).fill(data.firstName);
     await this.page.keyboard.press('Tab');
-
     await this.page.getByRole('textbox', { name: 'Geben Sie den Nachnamen ein' }).fill(data.lastName);
-
     await this.page.getByRole('textbox', { name: 'Geben Sie die Arzt-ID ein' }).fill(data.doctorId);
   }
 
+  /** Opens a dropdown field by testid and picks the `[role="radio"]` option matching `option`. */
+  private async pickOption(testId: string, option: string) {
+    await this.page.getByTestId(testId).click({ timeout: 10_000 });
+    // The radio's text starts with an icon glyph, so match the label leaf exactly instead.
+    const choice = this.page
+      .getByRole('dialog')
+      .getByRole('radio')
+      .filter({ has: this.page.getByText(option, { exact: true }) })
+      .first();
+    try {
+      await choice.click({ timeout: 10_000 });
+    } catch (e) {
+      await this.page.keyboard.press('Escape');
+      throw e;
+    }
+  }
+
   async selectPractice(practiceName: string) {
-    await this.rnText('Wählen Sie eine Praxis').click();
+    const trigger = this.page.getByTestId('doctor-field-practice');
+    if (await trigger.isVisible().catch(() => false)) await trigger.click();
+    else await this.rnText('Wählen Sie eine Praxis').click();
     // The picker opens a search-enabled list; wait for the dialog, then filter.
     const dialog = this.page.getByRole('dialog');
     await dialog.waitFor({ state: 'visible', timeout: 15_000 });
@@ -69,7 +99,7 @@ export class ArztManagementPage {
   }
 
   async save() {
-    await this.page.getByRole('button', { name: 'Speichern' }).click();
+    await this.page.getByTestId('doctor-save').or(this.page.getByRole('button', { name: 'Speichern', exact: true })).first().click();
   }
 
   /**
@@ -81,22 +111,29 @@ export class ArztManagementPage {
     await expect(this.page.locator('#root')).toContainText(name, { timeout: 15_000 });
   }
 
+  /**
+   * The list's search box. The redesigned list labels it "Ärzte durchsuchen" (placeholder
+   * "Name oder LANR suchen …"); the older build used "Suche nach Name oder Praxis...".
+   */
   async search(text: string) {
-    const search = this.page.getByRole('textbox', {
-      name: 'Suche nach Name oder Praxis...',
-    });
+    const search = this.page
+      .getByRole('textbox', { name: 'Ärzte durchsuchen' })
+      .or(this.page.getByRole('textbox', { name: 'Suche nach Name oder Praxis...' }))
+      .first();
+    await search.waitFor({ state: 'visible', timeout: 30_000 });
     await search.fill(text);
     await search.press('Enter');
   }
 
-  // After search() narrows the Arzt list to the matching row(s), the row's
-  // Aktion column (edit/delete SVGs) sits off-screen to the right. Use force +
-  // scrollIntoView so the icon is clickable even when not in the viewport.
+  /**
+   * Opens the edit form of the first row whose name contains `name`. Each row now ends in an
+   * "Aktionen für <name>" button opening a menu with "Bearbeiten" / "Löschen".
+   */
   async openEditForRow(name: string) {
-    const row = this.page.locator('#root').filter({ hasText: name });
-    const editIcon = row.locator('svg').last();
-    await editIcon.scrollIntoViewIfNeeded().catch(() => {});
-    await editIcon.click({ force: true });
+    const actions = this.page.getByRole('button', { name: new RegExp(`^Aktionen für .*${name}`) }).first();
+    await actions.waitFor({ state: 'visible', timeout: 30_000 });
+    await actions.click();
+    await this.page.getByRole('menuitem', { name: 'Bearbeiten' }).click({ timeout: 10_000 });
   }
 
   async deleteArzt(name: string) {

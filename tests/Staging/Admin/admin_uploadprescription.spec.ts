@@ -16,7 +16,8 @@ test.describe('Admin Upload Prescription', () => {
     await page.getByRole('textbox', { name: 'Geben Sie Ihre Notiz hier ein' }).fill('test automation');
     await page.getByRole('button', { name: 'Änderungen speichern' }).click();
     await expect(page.getByTestId('modal-surface')).toContainText('test automation');
-    await page.getByRole('button', { name: '󰅖' }).click();
+    // The close icon is now labelled "Schließen" (it used to be named by its glyph).
+    await page.getByTestId('modal-surface').getByRole('button', { name: /^(󰅖|Schließen)$/ }).first().click();
    
     });
     

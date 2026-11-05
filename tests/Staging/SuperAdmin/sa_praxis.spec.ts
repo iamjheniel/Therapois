@@ -15,7 +15,7 @@ test.describe('Super Admin Praxis', () => {
       await expect(root).toContainText('Praxis Name');
       await expect(root).toContainText('Telefon');
       await expect(root).toContainText('Adresse');
-      await expect(root).toContainText('Arzt');
+      await expect(root).toContainText('Ärzte mit VO im CRM');
     }
   );
 
@@ -23,7 +23,8 @@ test.describe('Super Admin Praxis', () => {
     'Praxis add button visible',
     { tag: ['@SuperAdmin', '@Praxis'] },
     async ({ page }) => {
-      await expect(page.locator('#root')).toContainText('+ Praxis hinzufügen', { timeout: 15000 });
+      // The redesigned list (2026-10) shows an icon button labelled "Praxis hinzufügen" (no "+ ").
+      await expect(page.getByRole('button', { name: 'Praxis hinzufügen', exact: true })).toBeVisible({ timeout: 15000 });
     }
   );
 });

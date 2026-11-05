@@ -22,10 +22,11 @@ test.describe('Super Admin TO Management', () => {
     { tag: ['@SuperAdmin', '@TOManagement'] },
     async ({ page }) => {
       const root = page.locator('#root');
-      await expect(root).toContainText('Red Therapists', { timeout: 15000 });
-      await expect(root).toContainText('Yellow Therapists');
-      await expect(root).toContainText('Green Therapists');
-      await expect(root).toContainText('Gray Therapists');
+      // Translated in the 2026-10 staging build ("Red Therapists" → "Rote Therapeut:innen").
+      await expect(root).toContainText(/Red Therapists|Rote Therapeut:innen/, { timeout: 15000 });
+      await expect(root).toContainText(/Yellow Therapists|Gelbe Therapeut:innen/);
+      await expect(root).toContainText(/Green Therapists|Grüne Therapeut:innen/);
+      await expect(root).toContainText(/Gray Therapists|Graue Therapeut:innen/);
     }
   );
 

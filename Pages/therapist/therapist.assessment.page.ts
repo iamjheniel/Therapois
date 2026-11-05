@@ -65,28 +65,30 @@ export class TherapistAssessmentPage {
    * `[role="checkbox"][aria-label="<column>"]` whose "✓" glyph is the only checked-state signal.
    */
   async enableColumn(label: string): Promise<void> {
-    const checkbox = this.page.locator(`[role="checkbox"][aria-label="${label}"]`);
+    // Older build: `[role="checkbox"][aria-label]` inside a menuitem; 2026-10 build: the checkbox has
+    // no aria-label and holds its label text itself.
+    const dialog = this.page.locator('[role="dialog"]');
+    const checkbox = dialog
+      .locator(`[role="checkbox"][aria-label="${label}"]`)
+      .or(dialog.locator('[role="checkbox"]').filter({ has: this.page.getByText(label, { exact: true }) }));
     await this.page.getByRole('button', { name: 'Spalten', exact: true }).click();
-    await this.page
-      .getByRole('button', { name: 'Alle auswählen', exact: true })
-      .waitFor({ state: 'visible', timeout: 15_000 });
-    const already = ((await checkbox.first().textContent().catch(() => '')) || '').includes('✓');
+    // Since the 2026-10 build "Alle auswählen" is a `menuitem`, not a button, and the checkbox
+    // carries `aria-checked` (its tick is an icon-font glyph, no longer "✓"). Wait on the rows.
+    await checkbox.first().waitFor({ state: 'visible', timeout: 15_000 });
+    const isChecked = () =>
+      checkbox.first().evaluate((e) =>
+        e.hasAttribute('aria-checked') ? e.getAttribute('aria-checked') === 'true' : (e.textContent || '').includes('✓'),
+      ).catch(() => false);
+    const already = await isChecked();
     if (!already) {
-      await this.page
-        .locator('[role="menuitem"]')
-        .filter({ has: checkbox })
-        .first()
-        .click();
+      await checkbox.first().click();
       // Enabling a column is a client-side preference write plus a re-render, so the completion
       // signal is the checkbox itself showing the tick — not a fixed 2 s.
       // `textContent()` resolves to null for an empty node, and `toContain` on null throws rather
       // than retrying — so normalise to a string inside the poll.
       await expect
-        .poll(() => checkbox.first().textContent().then((t) => t ?? '').catch(() => ''), {
-          timeout: 8_000,
-          intervals: [100, 150, 250, 400],
-        })
-        .toContain('✓');
+        .poll(isChecked, { timeout: 8_000, intervals: [100, 150, 250, 400] })
+        .toBe(true);
     }
     const close = this.page.getByRole('button', { name: 'Schließen', exact: true });
     if (await close.isVisible().catch(() => false)) await close.click();

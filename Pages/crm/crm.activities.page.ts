@@ -6,13 +6,24 @@ export class CRMActivities {
   // ✅ Use getters, not class fields
   get activityInput() {
     return this.page.getByRole('textbox', {
-      name: 'Enter activity details',
+      name: /^(Enter activity details|Aktivitätsdetails eingeben)$/,
     });
   }
 
   get surfaceToast() {
     return this.page.getByTestId('surface');
   }
+
+  /**
+   * A success toast. The 2026-10 staging build translated the CRM toasts and no longer renders them
+   * inside `data-testid="surface"`, so the message is matched by text in either language.
+   */
+  toast(text: RegExp) {
+    return this.page.getByText(text).filter({ visible: true }).first();
+  }
+
+  static readonly ACTIVITY_CREATED = /^(Activity created successfully|Aktivität erfolgreich erstellt)$/i;
+  static readonly ISSUE_RESOLVED = /^(Issue resolved|Vorgang gelöst)$/i;
 
    async openActivities() {
     await this.page.getByText('Aktivitäten').click();
@@ -22,9 +33,7 @@ export class CRMActivities {
     await this.activityInput.click();
     await this.activityInput.fill(text);
     await this.page.getByText('Save').click();
-    await expect(this.surfaceToast).toContainText(
-      'Activity created successfully'
-    );
+    await expect(this.toast(CRMActivities.ACTIVITY_CREATED)).toBeVisible({ timeout: 15_000 });
   }
 
   async createIssue(text: string, type: string) {
@@ -49,9 +58,7 @@ export class CRMActivities {
   await issueOption.click();
 
   await this.page.getByText('Save').click();
-  await expect(this.surfaceToast).toContainText(
-    'Activity created successfully'
-  );
+  await expect(this.toast(CRMActivities.ACTIVITY_CREATED)).toBeVisible({ timeout: 15_000 });
 }
 
   async resolveFirstIssue(note: string) {
@@ -61,9 +68,7 @@ export class CRMActivities {
     });
     await noteInput.fill(note);
     await this.page.getByText('Confirm', { exact: true }).click();
-    await expect(this.page.getByTestId('surface')).toContainText(
-      'Issue resolved'
-    );
+    await expect(this.toast(CRMActivities.ISSUE_RESOLVED)).toBeVisible({ timeout: 15_000 });
   }
 
   async createNextActivity(activityText: string, todoText: string) {
@@ -88,9 +93,7 @@ export class CRMActivities {
       await replace.click();
     }
 
-    await expect(this.page.getByTestId('surface')).toContainText(
-      'Activity created successfully'
-    );
+    await expect(this.toast(CRMActivities.ACTIVITY_CREATED)).toBeVisible({ timeout: 15_000 });
   }
 
   async completeActivity(note: string) {

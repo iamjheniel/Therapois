@@ -60,7 +60,145 @@ export class VoFormPage {
     // COLLIDES with the trigger button's own label — so it can no longer prove the form opened.
     // Gate on the route the form owns plus a required field only the form renders.
     await this.page.waitForURL(/\/vo-management\/add/, { timeout: 30_000 });
-    await expect(this.requiredLabel('VO-Nummer')).toBeVisible({ timeout: 30_000 });
+    // The 2026-10 staging build turned the form into a two-step wizard: step 1 only picks the
+    // patient (`vo-patient-select`), the fields arrive in step 2. The older build opens on the
+    // whole form, gated on "VO-Nummer *".
+    await expect(
+      this.page.getByTestId('vo-patient-step').or(this.requiredLabel('VO-Nummer')).first(),
+    ).toBeVisible({ timeout: 30_000 });
+  }
+
+  /** True on the redesigned two-step form (step 1 = patient picker). */
+  private async isWizard(): Promise<boolean> {
+    return this.page.getByTestId('vo-patient-step').isVisible().catch(() => false);
+  }
+
+  /**
+   * Step 1 → step 2 of the redesigned form: picks the patient (a search when `query` is given,
+   * else the first of "Patienten der zuletzt angelegten VOs" — all QA patients) and presses "Weiter".
+   */
+  private async wizardPickPatient(query?: string): Promise<boolean> {
+    const p = this.page;
+    if (query) {
+      await p.getByTestId('vo-patient-select').click({ timeout: 30_000 });
+      await p.locator('input:visible').last().fill(query);
+      const option = p.getByText(/ID:? ?\d+/).last();
+      if (!(await option.waitFor({ state: 'visible', timeout: 20_000 }).then(() => true, () => false))) return false;
+      await option.click();
+    } else {
+      const recent = p.locator('[data-testid^="vo-recent-patient-"]').first();
+      if (!(await recent.waitFor({ state: 'visible', timeout: 30_000 }).then(() => true, () => false))) return false;
+      await recent.click();
+    }
+    await p.getByTestId('vo-step-continue').click({ timeout: 15_000 });
+    await p.getByTestId('vo-field-issueDate').waitFor({ timeout: 60_000 });
+    // The patient's master data (insurance, facility) fills in after the step renders.
+    await p.waitForTimeout(3000);
+    return true;
+  }
+
+  /**
+   * Opens a step-2 dropdown field (by its `vo-field-<name>` testid), optionally types into its
+   * search box, and picks the last visible option matching `option`. Returns false when nothing
+   * matched (the list is closed again).
+   */
+  private async wizardPick(field: string, search: string | null, option: RegExp): Promise<boolean> {
+    const p = this.page;
+    await p.getByTestId(field).locator('[aria-label]').first().click({ timeout: 20_000 });
+    await p.waitForTimeout(1000);
+    if (search !== null) await p.locator('input:visible').last().fill(search);
+    const choice = p.getByText(option).filter({ visible: true }).last();
+    if (!(await choice.waitFor({ state: 'visible', timeout: 20_000 }).then(() => true, () => false))) {
+      await p.keyboard.press('Escape');
+      return false;
+    }
+    await choice.click({ force: true, timeout: 10_000 });
+    await p.waitForTimeout(800);
+    return true;
+  }
+
+  /** Fills and saves the redesigned form; see {@link tryCreateVo}. */
+  private async tryCreateVoWizard(opts: { patient?: string }): Promise<CreateVoResult> {
+    const p = this.page;
+    const fail = (note: string): CreateVoResult => ({ saved: false, reachedValidation: false, note });
+    try {
+      if (!(await this.wizardPickPatient(opts.patient))) return fail('no patient to pick in this environment');
+      await p.getByTestId('vo-field-issueDate').locator('[aria-label], input').first().click({ timeout: 10_000 });
+      await p.getByText('Gestern', { exact: true }).first().click({ timeout: 10_000 });
+      if (!(await this.wizardPick('vo-field-therapyType', null, /^Physiotherapie$/))) return fail('no Fachbereich option');
+      if (!(await this.wizardPick('vo-field-primaryIcdCode', 'M54.5', /^M54\.5/))) return fail('no ICD matched M54.5');
+      if (!(await this.wizardPick('vo-field-diagnosisGroup', null, /^WS\b/))) return fail('no Diagnosegruppe WS');
+      // Patient + ICD can match an earlier VO, and the "Vorgänger-VO erkannt" card then arrives a
+      // few seconds later and scrolls the form to itself — answer it before touching more fields.
+      const decline = p.getByText('Ablehnen', { exact: true }).filter({ visible: true });
+      if (await decline.first().waitFor({ state: 'visible', timeout: 6_000 }).then(() => true, () => false)) {
+        await decline.first().click({ timeout: 5_000 });
+        await p.waitForTimeout(800);
+      }
+      // Heilmittel is a multi-select closed with "Fertig".
+      await p.getByTestId('vo-field-treatmentCodes').locator('[aria-label]').first().click({ timeout: 20_000 });
+      await p.waitForTimeout(1000);
+      await p.locator('input:visible').last().fill('KG');
+      const kg = p.getByText(/^KG$/).filter({ visible: true }).last();
+      if (!(await kg.waitFor({ state: 'visible', timeout: 20_000 }).then(() => true, () => false))) return fail('no Heilmittel KG');
+      // The option row's own pressable lies over its label, so a normal click waits forever on
+      // "intercepts pointer events"; a forced click lands on that pressable, which is the toggle.
+      await kg.click({ force: true, timeout: 10_000 });
+      await p.getByText('Fertig', { exact: true }).last().click({ timeout: 10_000 });
+      await p.getByLabel('Verordnete Behandlungen').fill('6');
+      await p.getByLabel('Frequenz Max').fill('2');
+      // QA records: a marked test therapist and the QA test practice. Not "Jhenqa Test" — that is
+      // the account the Therapist project logs in as, and a new VO on its board moves the board
+      // counts other specs assert while they run.
+      if (!(await this.wizardPick('vo-field-primaryTherapist', 'Zeibig', /^Sandra Zeibig$/))) return fail('no Hauptbehandler matched');
+      if (!(await this.wizardPick('vo-field-practice', 'JhenQA Medical', /JhenQA Medical Center/))) return fail('no Praxis matched');
+      const entity = (await p.getByTestId('vo-field-entity').innerText()).includes('Gesellschaft suchen');
+      if (entity && !(await this.wizardPick('vo-field-entity', 'Curano Hamburg', /Curano Hamburg/))) return fail('no Gesellschaft matched');
+    } catch (e) {
+      return fail(`form fill failed: ${(e as Error).message}`);
+    }
+
+    // A matching earlier VO raises "Vorgänger-VO erkannt", which disables saving until answered.
+    const save = p.getByTestId('vo-save');
+    for (let i = 0; i < 15; i++) {
+      const decline = p.getByText('Ablehnen', { exact: true });
+      if (await decline.count()) await decline.last().click({ timeout: 5_000 }).catch(() => {});
+      await p.waitForTimeout(1000);
+      if (i >= 2 && (await save.getAttribute('aria-disabled')) !== 'true') break;
+    }
+    const created = p.waitForResponse(
+      (r) => r.request().method() === 'POST' && /\/prescriptions$/.test(new URL(r.url()).pathname),
+      { timeout: 90_000 },
+    );
+    created.catch(() => {});
+    await save.click({ timeout: 15_000 });
+    // Open creation checks: the form offers "Zur Korrektur speichern"; either path ends in the
+    // "Speichern bestätigen" window, confirmed with "Speichern".
+    let reachedValidation = false;
+    let done = false;
+    const settled = (async () => {
+      for (let i = 0; i < 40 && !done; i++) {
+        await p.waitForTimeout(1000);
+        if (await p.getByText('Speichern bestätigen', { exact: true }).count()) {
+          reachedValidation = true;
+          await p.getByText('Speichern', { exact: true }).last().click({ timeout: 5_000 }).catch(() => {});
+        } else if (i === 5) {
+          const fix = p.getByText('Zur Korrektur speichern', { exact: true });
+          if (await fix.count()) await fix.last().click({ timeout: 5_000 }).catch(() => {});
+        }
+      }
+    })().catch(() => {});
+    try {
+      const response = await created;
+      const note = response.ok() ? undefined : `POST /prescriptions ${response.status()}: ${(await response.text().catch(() => '')).slice(0, 300)}`;
+      return { saved: response.ok(), status: response.status(), reachedValidation: true, response, note };
+    } catch {
+      return { saved: false, reachedValidation, note: 'the form never sent POST /prescriptions' };
+    } finally {
+      // Stop the dialog watcher and let its current step finish before the caller moves on.
+      done = true;
+      await settled;
+    }
   }
 
   /** Required field labels render their text with a trailing " *". */
@@ -570,6 +708,7 @@ export class VoFormPage {
     });
 
     const attempt = (async (): Promise<CreateVoResult> => {
+    if (await this.isWizard()) return this.tryCreateVoWizard({ patient: opts.patient });
     try {
       if (!(await this.selectPatient(opts.patient ?? this.randomPatientQuery()))) {
         return { saved: false, reachedValidation: false, note: 'no matching patient in this environment' };
@@ -631,6 +770,14 @@ export class VoFormPage {
    */
   async expectCreateFormContract() {
     await this.openCreateVoForm();
+    if (await this.isWizard()) {
+      await this.wizardPickPatient();
+      await expect(this.page.getByTestId('vo-field-practice')).toContainText('Praxis *');
+      const doctor = this.page.getByTestId('vo-field-doctor');
+      await expect(doctor).toContainText('Arzt');
+      expect(await doctor.innerText(), 'the doctor stays optional').not.toMatch(/^Arzt\s*\*/);
+      return;
+    }
     await this.expectPracticeRequired();
     await this.expectDoctorOptional();
   }
@@ -642,7 +789,8 @@ export class VoFormPage {
     // form is proved by the route, and the board by its own heading.
     await expect(this.page).not.toHaveURL(/\/vo-management\/add/, { timeout: 15_000 });
     await expect(
-      this.page.getByText(/^(Admin Board|Dashboard - Verwaltung)$/).first(),
+      // The board keeps hidden copies of its heading mounted; take a visible one.
+      this.page.getByText(/^(Admin Board|Dashboard - Verwaltung)$/).filter({ visible: true }).first(),
     ).toBeVisible({ timeout: 15_000 });
   }
 

@@ -7,7 +7,7 @@ import { AdminDashboardPage } from '../../../Pages/admin/admin.dashboard.page';
  * The board is titled "Admin Board" over a "Verordnungen (VO) · N gesamt" summary, the identity
  * columns are "VO #" / "PATIENT" (the old separate "Name", "VO Nr." and "Geburtsdatum" columns were
  * merged into the patient cell), and most columns ship hidden — the "Spalten" chooser offers 37 and
- * turns 10 of them on by default. ("Rezepte-Sync" was withdrawn from both the chooser and the
+ * turns 11 of them on by default ("Doku" joined the defaults in the 2026-10 build). ("Rezepte-Sync" was withdrawn from both the chooser and the
  * Filter panel on staging, taking the inventory 38 → 37.)
  *
  * The chooser is now properly marked up: each row is a `[role="menuitem"]` wrapping a
@@ -92,9 +92,9 @@ test.describe('Admin Dashboard', () => {
     ).toEqual(ALL_COLUMNS);
     expect(
       options.filter((o) => o.checked).map((o) => o.label),
-      'exactly the ten default columns are checked',
+      'exactly the eleven default columns are checked',
     ).toEqual([...AdminDashboardPage.DEFAULT_COLUMNS]);
-    expect(await dash.columnSummary(), 'and the chooser reports that as 10 of 37').toBe('10/37');
+    expect(await dash.columnSummary(), 'and the chooser reports that as 11 of 37').toBe('11/37');
 
     // The identity columns are not the chooser's to switch off.
     for (const fixed of AdminDashboardPage.FIXED_COLUMNS) {

@@ -16,7 +16,8 @@ test.describe('Therapist Upload Prescription', () => {
     // Step 1 of the modal reserves an Upload ID; wait for it to mount before advancing. Clicking
     // "Continue" too early leaves the wizard in a state where step 2's drop zone never renders.
     await expect(page.getByText(/Bitte notieren Sie diese Nummer/)).toBeVisible({ timeout: 20000 });
-    await page.getByRole('button', { name: 'Continue' }).click();
+    // "Continue" was translated to "Weiter" in the 2026-10 staging build.
+    await page.getByTestId('modal-surface').getByRole('button', { name: /^(Continue|Weiter)$/ }).click();
     const filePath = path.join(__dirname, "sampleprescription.png");
 
     // Wait for the drop zone to be fully rendered before clicking — clicking before the
@@ -31,7 +32,8 @@ test.describe('Therapist Upload Prescription', () => {
 
     await fileChooser.setFiles(filePath);
 
-    await page.getByRole('button', { name: 'Submit' }).click();
+    // "Submit" was translated to "Absenden".
+    await page.getByTestId('modal-surface').getByRole('button', { name: /^(Submit|Absenden)$/ }).click();
     await expect(page.locator('div:has-text("In Prüfung")').first()).toBeVisible({ timeout: 30000 });
 
     });

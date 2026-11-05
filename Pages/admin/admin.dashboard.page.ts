@@ -42,7 +42,7 @@ export class AdminDashboardPage {
     'Alle inkl. Archivierte',
   ];
 
-  /** The columns the board ships with, left→right (10 of the 38 the chooser offers). */
+  /** The columns the board ships with, left→right (11 of the 37 the chooser offers; "Doku" became a default in the 2026-10 staging build). */
   static readonly DEFAULT_COLUMNS = [
     'Versicherungsart',
     'Heilmittel',
@@ -54,6 +54,7 @@ export class AdminDashboardPage {
     'Folge-VO Status',
     'VO Status',
     'Abrechnungsvalidierungsstatus',
+    'Doku',
   ] as const;
 
   /** The two identity columns, which the chooser does NOT offer — they are always rendered. */
@@ -140,14 +141,42 @@ export class AdminDashboardPage {
       .last();
   }
 
+  /**
+   * The pager's previous / next arrow. Since the 2026-10 staging build the arrows render an icon
+   * glyph instead of "‹"/"›", so they are found by position: the `div[tabindex="0"]` pressables on
+   * the page-number row, sorted by x — the arrows are the first and last of them. Production still
+   * renders the text arrows, which are tried first.
+   */
+  private async pagerArrow(dir: 'prev' | 'next'): Promise<Locator> {
+    const text = this.pagerControl(dir === 'next' ? '›' : '‹');
+    if (await text.isVisible().catch(() => false)) return text;
+    const all = this.page.locator('div[tabindex="0"]');
+    const index = await all.evaluateAll((els, d) => {
+      const vis = els
+        .map((e, i) => ({ i, r: e.getBoundingClientRect(), t: (e.textContent || '').trim() }))
+        .filter((o) => o.r.width > 0 && o.r.height > 0);
+      const one = vis.filter((o) => o.t === '1').pop();
+      if (!one) return -1;
+      const row = vis
+        .filter((o) => Math.abs(o.r.y - one.r.y) < 6 && !/^\d+$/.test(o.t) && o.t !== '…')
+        .sort((a, b) => a.r.x - b.r.x);
+      const pick = d === 'prev' ? row.filter((o) => o.r.x < one.r.x).pop() : row.filter((o) => o.r.x > one.r.x).pop();
+      return pick ? pick.i : -1;
+    }, dir);
+    if (index < 0) throw new Error(`pager: no ${dir} arrow found beside the page numbers`);
+    return all.nth(index);
+  }
+
   /** Advances one page via the "›" arrow. */
   async nextPage(): Promise<void> {
-    await this.settle(() => this.pagerControl('›').click({ force: true }), 2500);
+    const arrow = await this.pagerArrow('next');
+    await this.settle(() => arrow.click({ force: true }), 2500);
   }
 
   /** Steps back one page via the "‹" arrow (inert on page 1). */
   async prevPage(): Promise<void> {
-    await this.settle(() => this.pagerControl('‹').click({ force: true }), 2500);
+    const arrow = await this.pagerArrow('prev');
+    await this.settle(() => arrow.click({ force: true }), 2500);
   }
 
   /** Jumps to a page by its number, as shown in the windowed page list. */
@@ -603,7 +632,11 @@ export class AdminDashboardPage {
       .evaluateAll((els) =>
         els.map((e) => ({
           label: e.getAttribute('aria-label') || '',
-          checked: (e.textContent || '').includes('✓'),
+          // Since the 2026-10 staging build the checkbox carries `aria-checked` and renders an
+          // icon-font tick instead of "✓"; the older build has only the glyph.
+          checked: e.hasAttribute('aria-checked')
+            ? e.getAttribute('aria-checked') === 'true'
+            : (e.textContent || '').includes('✓'),
         })),
       );
     if (tagged.length) return tagged;

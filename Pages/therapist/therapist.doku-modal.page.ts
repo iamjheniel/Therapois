@@ -295,7 +295,30 @@ export class DokuModalPage {
   ): Promise<'saved' | 'conflict' | 'rejected' | 'blocked'> {
     await this.fillNote(note);
     await this.chooseBehandlungsart(kind);
+    await this.fillBlankoFieldsIfRequired();
     return await this.save();
+  }
+
+  /**
+   * A Blanko VO's entry also requires "Heilmittel 1 *" and "Dauer (Minuten) *" (#4142/#4144). When
+   * they are shown, take the "Zuletzt: …" Heilmittel via its "Übernehmen" link and pick 30 minutes.
+   * No-op for a regular VO, whose entry has neither field.
+   */
+  async fillBlankoFieldsIfRequired(): Promise<void> {
+    const modal = this.modal();
+    // The label reads "Heilmittel 1 *", with the asterisk in its own node.
+    if (!(await modal.getByText(/^Heilmittel 1\b/).first().isVisible().catch(() => false))) return;
+    const take = modal.getByText('Übernehmen', { exact: true }).first();
+    if (await take.isVisible().catch(() => false)) {
+      await take.click({ timeout: 10_000 });
+      await this.page.waitForTimeout(800);
+    }
+    const duration = modal.getByText('Dauer wählen', { exact: true }).first();
+    if (await duration.isVisible().catch(() => false)) {
+      await duration.click({ timeout: 10_000 });
+      await this.page.getByText('30 Minuten', { exact: true }).filter({ visible: true }).first().click({ timeout: 10_000 });
+      await this.page.waitForTimeout(500);
+    }
   }
 
   async cancel(): Promise<void> {

@@ -34,8 +34,10 @@ export class CRMInitialOrdersPage extends CRMBasePage {
     // Assert success toast (flexible count)
     await expect(
       this.page
-        .getByTestId('surface')
-        .filter({ hasText: /Successfully added note to \d+ VO\./ })
+        // Translated in the 2026-10 staging build and no longer inside `data-testid="surface"`.
+        .getByText(/Successfully added note to \d+ VOs?\.|Notiz erfolgreich zu \d+ VOs? hinzugefügt\./)
+        .filter({ visible: true })
+        .first()
     ).toBeVisible();
   }
 
@@ -111,8 +113,10 @@ export class CRMInitialOrdersPage extends CRMBasePage {
         // Flexible VO count (mirrors addNote) — the selected count is environment-dependent.
         await expect(
           this.page
-            .getByTestId('surface')
-            .filter({ hasText: /Successfully updated status for \d+ VO\./ })
+            // Translated in the 2026-10 staging build and no longer inside `data-testid="surface"`.
+            .getByText(/Successfully updated status for \d+ VOs?\.|Status für \d+ VOs? erfolgreich aktualisiert\./)
+            .filter({ visible: true })
+            .first()
         ).toBeVisible();
         return;
       }

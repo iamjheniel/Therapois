@@ -48,24 +48,26 @@ test.describe('Admin Documents', () => {
     // Status change is an inline action per row: each row has button-text buttons
     // (In Prüfung / Bestätigt / Nicht lesbar / Abgelehnt) in the Aktionen column, which
     // sits off-screen to the right — so click with force. Clicking sets the status
-    // immediately (no confirmation dialog). The status filter ("In Prüfung (N)") shows a
-    // live count; marking a row "Nicht lesbar" drops the In-Prüfung count by one.
-    // The default view is filtered to "In Prüfung"; marking a row "Nicht lesbar" moves
-    // that document out of the view, so the number of rows (one View button per row)
-    // drops by one — a reliable signal the status change took effect.
-    const rowCount = () => page.getByRole('button', { name: 'View' }).count();
-    await expect.poll(rowCount, { timeout: 15000 }).toBeGreaterThan(0);
-    // The row list streams in, so capture the baseline only once the count settles (two equal
-    // reads). A too-early baseline is the flake source: rows that finish loading after the click
-    // keep the count at/above `before`, so the post-click "< before" check races and fails.
-    let before = await rowCount();
+    // immediately (no confirmation dialog).
+    //
+    // The default view is filtered to "In Prüfung" and paged at 25, so with more than 25 documents
+    // in review the list refills to 25 after a row leaves it — the row count cannot show the change.
+    // The status filter's own live count ("In Prüfung (N)") can: marking a row "Nicht lesbar" drops it.
+    const inReview = async () => {
+      const t = (await page.getByText(/^In Prüfung \(\d+\)/).first().textContent().catch(() => '')) || '';
+      const m = t.match(/\((\d+)\)/);
+      return m ? Number(m[1]) : -1;
+    };
+    await expect.poll(inReview, { timeout: 30_000 }).toBeGreaterThan(0);
+    // The count can still move while the list streams in; take it once two reads agree.
+    let before = await inReview();
     for (let i = 0; i < 10; i++) {
       await page.waitForTimeout(700);
-      const c = await rowCount();
+      const c = await inReview();
       if (c === before) break;
       before = c;
     }
     await page.getByTestId('button-text').filter({ hasText: 'Nicht lesbar' }).first().click({ force: true });
-    await expect.poll(rowCount, { timeout: 20000 }).toBeLessThan(before);
+    await expect.poll(inReview, { timeout: 20000, message: 'the "In Prüfung" count must drop' }).toBeLessThan(before);
     });
 });
