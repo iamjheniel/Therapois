@@ -186,6 +186,11 @@ playwright.config.ts
 | Therapist | sandra.zeibig@therapios.de | jhenqa@therapios.de |
 | SuperAdmin | sa.jhen@gmail.com | sa.jhen@gmail.com |
 
+**Local override for the Staging SuperAdmin (`SAJhen`):** the password is NOT stored in this file. Put
+`THERAPIOS_SA_EMAIL` and `THERAPIOS_SA_PASSWORD` in the git-ignored `.env.local` at the repo root;
+`tests/fixtures/session.ts` loads it and uses those values for the `SAJhen` project when set. Never
+commit `.env.local`.
+
 ## Test Inventory
 
 ### Admin (Staging) — `tests/Staging/Admin/`

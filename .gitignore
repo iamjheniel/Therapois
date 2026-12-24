@@ -19,3 +19,6 @@ tests/Staging/SuperAdmin/Therapios/
 
 # Claude Code local state (worktrees, session data)
 .claude/
+
+# Local test credentials (never commit)
+.env.local

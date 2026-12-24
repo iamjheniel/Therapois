@@ -23,14 +23,44 @@ import { seedRefreshToken } from '../../Pages/util/api-token';
  * USAGE: specs import `test`/`expect` from this module instead of '@playwright/test'.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+
+/**
+ * Minimal `.env.local` loader (no dependency). Keys already set in the real environment win.
+ * The file is untracked and git-ignored; it holds local-only test credentials.
+ */
+function loadEnvLocal() {
+  const file = path.resolve(__dirname, '../../.env.local');
+  if (!fs.existsSync(file)) return;
+  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
+    if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2];
+  }
+}
+loadEnvLocal();
+
 type Account = { api: string; origin: string; email: string; password: string };
 
 const STAGING = { api: 'https://api.staging.therapios.de', origin: 'https://staging.therapios.de' };
 const PRODUCTION = { api: 'https://api.app.therapios.de', origin: 'https://app.therapios.de' };
 
+// Super Admin on staging: credentials come from .env.local when set (THERAPIOS_SA_EMAIL /
+// THERAPIOS_SA_PASSWORD), otherwise the legacy account.
+const SA_STAGING: Account = {
+  ...STAGING,
+  email: process.env.THERAPIOS_SA_EMAIL ?? 'sa.jhen@gmail.com',
+  password: process.env.THERAPIOS_SA_PASSWORD ?? 'thera.rocks',
+};
+
 const ACCOUNTS: Record<string, Account> = {
   AdminJhen: { ...STAGING, email: 'admin.jhen@gmail.com', password: '12345678' },
-  SAJhen: { ...STAGING, email: 'sa.jhen@gmail.com', password: 'thera.rocks' },
+  // Super Admin on staging: credentials come from .env.local when set (THERAPIOS_SA_EMAIL /
+  // THERAPIOS_SA_PASSWORD), otherwise the legacy account below.
+  SAJhen: SA_STAGING,
+  // The Tickets projects (tests/Tickets/**) use the same Super Admin login. Without this entry the
+  // fixture seeds nothing and every ticket spec lands on the login form.
+  'SAJhen-Tickets': SA_STAGING,
   SandraZeibig: { ...STAGING, email: 'jhenqa@therapios.de', password: '12345678' },
   'AdminJhen-Prod': { ...PRODUCTION, email: 'admin.jhen@gmail.com', password: '12345678' },
   'SAJhen-Prod': { ...PRODUCTION, email: 'sa.jhen@gmail.com', password: 'thera.rocks' },
